@@ -16,9 +16,8 @@ profile still needs validation on the target card.
 
 ## Quick start (release package)
 
-1. Install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64).
-2. Download the release zip and unpack it anywhere.
-3. Run `OldWolf.exe`, press **Change** and pick the folder that holds
+1. Download the portable release ZIP and unpack it anywhere. It includes the launcher runtime, so a separate .NET installation is not required.
+2. Run `OldWolf.exe`, press **Change** and pick the folder that holds
    `game_scarlett_master.exe`.
 4. First time only: press **Prepare**. It translates the game's shaders for
    your GPU. It takes a long time (tens of minutes) and is needed only once.
