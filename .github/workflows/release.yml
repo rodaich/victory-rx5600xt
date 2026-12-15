@@ -2,6 +2,7 @@ name: Build and publish Old Wolf
 
 on:
   push:
+    branches: ["launcher-release"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -117,7 +118,17 @@ jobs:
           Get-FileHash $zip -Algorithm SHA256 | Format-List | Out-File "$zip.sha256.txt"
           Write-Host "Package created: $zip"
 
+      - name: Upload portable build for validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldWolf-RX5600XT-win-x64
+          path: |
+            OldWolf-RX5600XT-win-x64.zip
+            OldWolf-RX5600XT-win-x64.zip.sha256.txt
+          retention-days: 14
+
       - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
