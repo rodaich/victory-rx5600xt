@@ -1,0 +1,142 @@
+name: Build and publish Old Wolf
+
+on:
+  push:
+    branches: ["launcher-release"]
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the v prefix (example: 0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: oldwolf-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install pinned Rust toolchain
+        shell: pwsh
+        run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+
+      - name: Build VIctory runtime
+        shell: pwsh
+        run: cargo +1.98.1 build --locked --profile diag -p victory --features diagnostics
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish self-contained launcher
+        shell: pwsh
+        run: |
+          dotnet publish launcher/ViRuntimeLauncher.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -p:DebugSymbols=false -o staging
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = (Get-Location).Path
+          $out = Join-Path $root 'staging'
+          New-Item -ItemType Directory -Force "$out\victory\D3D12", "$out\rx5600xt", "$out\fidelityfx", "$out\tools" | Out-Null
+
+          $runtime = Join-Path $root 'target\diag\victory.exe'
+          if (-not (Test-Path $runtime)) { throw "Runtime executable missing: $runtime" }
+          Copy-Item $runtime "$out\victory\victory.exe" -Force
+
+          # Optional support files are shipped as safe defaults when a developer-only local file is absent.
+          $skip = Join-Path $root 'rx5600xt\amd_skip.txt'
+          if (Test-Path $skip) { Copy-Item $skip "$out\rx5600xt\amd_skip.txt" -Force }
+          else { Set-Content "$out\rx5600xt\amd_skip.txt" -Value '# No default pipeline skips. Add only verified crash signatures.' -Encoding utf8 }
+
+          $live = Join-Path $root 'rx5600xt\live.txt'
+          if (Test-Path $live) { Copy-Item $live "$out\rx5600xt\live.txt" -Force }
+          else {
+            @(
+              '# Old Wolf RX 5600 XT live switches.'
+              '# Keep this file editable while the game runs.'
+              '# No experimental switches are forced by the release package.'
+            ) | Set-Content "$out\rx5600xt\live.txt" -Encoding utf8
+          }
+
+          # Microsoft DirectX 12 Agility SDK redistributable.
+          $agilityVersion = '1.621.0'
+          $agilityNupkg = Join-Path $env:RUNNER_TEMP "d3d12-$agilityVersion.nupkg"
+          Invoke-WebRequest "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/$agilityVersion/microsoft.direct3d.d3d12.$agilityVersion.nupkg" -OutFile $agilityNupkg
+          $agilityZip = Join-Path $env:RUNNER_TEMP 'd3d12-agility.zip'
+          Copy-Item $agilityNupkg $agilityZip -Force
+          $agilityDir = Join-Path $env:RUNNER_TEMP 'd3d12-agility'
+          Expand-Archive $agilityZip $agilityDir -Force
+          $core = Get-ChildItem $agilityDir -Filter D3D12Core.dll -Recurse | Select-Object -First 1
+          if ($core) { Copy-Item $core.FullName "$out\victory\D3D12\D3D12Core.dll" -Force }
+          else { throw 'D3D12Core.dll was not found in the official Microsoft NuGet package.' }
+
+          # AMD FidelityFX SDK binaries are fetched from AMD's official source archive.
+          $fsrZip = Join-Path $env:RUNNER_TEMP 'fidelityfx-sdk.zip'
+          Invoke-WebRequest 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/archive/refs/tags/v2.4.0.zip' -OutFile $fsrZip
+          $fsrDir = Join-Path $env:RUNNER_TEMP 'fidelityfx-sdk'
+          Expand-Archive $fsrZip $fsrDir -Force
+          foreach ($dllName in @('amd_fidelityfx_upscaler_dx12.dll','amd_fidelityfx_loader_dx12.dll','amd_fidelityfx_framegeneration_dx12.dll')) {
+            $dll = Get-ChildItem $fsrDir -Filter $dllName -Recurse | Select-Object -First 1
+            if ($dll) { Copy-Item $dll.FullName "$out\fidelityfx\$dllName" -Force }
+          }
+          if (-not (Test-Path "$out\fidelityfx\amd_fidelityfx_upscaler_dx12.dll")) {
+            Write-Warning 'FSR upscaler DLL not found in SDK archive. FSR remains optional and can be installed from the Dependencies tool.'
+          }
+          $fsrLicense = Get-ChildItem $fsrDir -Filter license.md -Recurse | Where-Object { $_.FullName -match 'Kits[\\/]FidelityFX[\\/]docs' } | Select-Object -First 1
+          if ($fsrLicense) { Copy-Item $fsrLicense.FullName "$out\fidelityfx\LICENSE.md" -Force }
+
+          Copy-Item 'launcher\tools\Dependencies.cmd' "$out\Dependencies.cmd" -Force
+          Copy-Item 'launcher\tools\Check-Dependencies.ps1' "$out\tools\Check-Dependencies.ps1" -Force
+          Copy-Item 'launcher\tools\Scan-Caches.ps1' "$out\tools\Scan-Caches.ps1" -Force
+          Copy-Item 'launcher\README.md' "$out\README-launcher.md" -Force
+          @(
+            'Old Wolf - RX 5600 XT portable release'
+            ''
+            'Run OldWolf.exe. Use Dependencies.cmd to inspect required components.'
+            'Use tools\Scan-Caches.ps1 to locate existing launcher caches.'
+            'Bring your own legally obtained game files. No game data is included.'
+          ) | Set-Content "$out\README.txt" -Encoding utf8
+
+          $zip = Join-Path $root 'OldWolf-RX5600XT-win-x64.zip'
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path "$out\*" -DestinationPath $zip -CompressionLevel Optimal
+          Get-FileHash $zip -Algorithm SHA256 | Format-List | Out-File "$zip.sha256.txt"
+          Write-Host "Package created: $zip"
+
+      - name: Upload portable build for validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: OldWolf-RX5600XT-win-x64
+          path: |
+            OldWolf-RX5600XT-win-x64.zip
+            OldWolf-RX5600XT-win-x64.zip.sha256.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+          target_commitish: ${{ github.sha }}
+          name: Old Wolf ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            OldWolf-RX5600XT-win-x64.zip
+            OldWolf-RX5600XT-win-x64.zip.sha256.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

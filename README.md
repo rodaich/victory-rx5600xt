@@ -16,9 +16,8 @@ profile still needs validation on the target card.
 
 ## Quick start (release package)
 
-1. Install the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (x64).
-2. Download the release zip and unpack it anywhere.
-3. Run `OldWolf.exe`, press **Change** and pick the folder that holds
+1. Download the portable release ZIP and unpack it anywhere. It includes the launcher runtime, so a separate .NET installation is not required.
+2. Run `OldWolf.exe`, press **Change** and pick the folder that holds
    `game_scarlett_master.exe`.
 4. First time only: press **Prepare**. It translates the game's shaders for
    your GPU. It takes a long time (tens of minutes) and is needed only once.
@@ -105,6 +104,17 @@ cd launcher
 
 `package.ps1` also needs the Agility SDK (`D3D12Core.dll`) and the FidelityFX
 FSR DLLs; see its parameters.
+
+## Portable release and dependency tools
+
+The `.github/workflows/release.yml` workflow builds a Windows x64 portable ZIP and publishes it to GitHub Releases when a `v*` tag is pushed (or when run manually from Actions). The package includes the self-contained Old Wolf launcher, the VIctory runtime, Microsoft DirectX 12 Agility SDK and optional AMD FidelityFX files when available.
+
+After extraction:
+- Run `OldWolf.exe` and select your own game folder.
+- Run `Dependencies.cmd` to check the runtime, DirectX, AMD driver, optional FSR and external game plugins. VIctory itself does not require ASI/ScriptHook plugins.
+- Run `tools\\Scan-Caches.ps1` to locate caches from this and other launchers. Foreign caches are detected, not copied, because cache formats and keys are not guaranteed to match.
+
+No game files, saves, local configuration or shader caches are included. Details: [portable release, dependencies and cache policy](docs/portable-release.md).
 
 ## Branches
 
