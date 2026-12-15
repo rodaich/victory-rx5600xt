@@ -11,7 +11,7 @@ $candidates = @(
   @{Name='Cool Fox';Path=(Join-Path $local 'cool_fox');Compatible=$false},
   @{Name='ScarlettPort';Path=(Join-Path $local 'scarlett');Compatible=$false},
   @{Name='Sixmoon';Path=(Join-Path $local 'sixmoon');Compatible=$false},
-  @{Name='Mandy / Leonida';Path=(Join-Path $local 'Leonida\\d3d12');Compatible=$false},
+  @{Name='Mandy / Leonida';Path=(Join-Path $local 'Leonida\d3d12');Compatible=$false},
   @{Name='Donnie Alpha';Path=(Join-Path $local 'donnie-alpha');Compatible=$false},
   @{Name='Donnie Alpha AMD';Path=(Join-Path $local 'donnie-alpha-amd');Compatible=$false},
   @{Name='AMD DirectX shader cache';Path=(Join-Path $local 'AMD\DxCache');Compatible=$false},
