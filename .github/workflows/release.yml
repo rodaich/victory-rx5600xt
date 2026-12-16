@@ -32,9 +32,12 @@ jobs:
         shell: pwsh
         run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
 
-      - name: Build VIctory runtime
+      - name: Build VIctory runtime (Zen 2 / x86-64-v3 optimized)
         shell: pwsh
-        run: cargo +1.98.1 build --locked --profile diag -p victory --features diagnostics
+        run: |
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+          cargo +1.98.1 build --locked --release -p victory --features diagnostics
+          Remove-Item Env:RUSTFLAGS
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
@@ -54,7 +57,7 @@ jobs:
           $out = Join-Path $root 'staging'
           New-Item -ItemType Directory -Force "$out\victory\D3D12", "$out\rx5600xt", "$out\fidelityfx", "$out\tools" | Out-Null
 
-          $runtime = Join-Path $root 'target\diag\victory.exe'
+          $runtime = Join-Path $root 'target\release\victory.exe'
           if (-not (Test-Path $runtime)) { throw "Runtime executable missing: $runtime" }
           Copy-Item $runtime "$out\victory\victory.exe" -Force
 
