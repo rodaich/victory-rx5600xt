@@ -2,7 +2,7 @@ name: Build and publish Old Wolf
 
 on:
   push:
-    branches: ["launcher-release", "fix/rx5600xt-agility-sdk-620"]
+    branches: ["launcher-release", "fix/rx5600xt-agility-sdk-620", "perf/rx5600xt-30fps-profile"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
