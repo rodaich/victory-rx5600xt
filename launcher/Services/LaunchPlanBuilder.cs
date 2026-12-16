@@ -122,6 +122,9 @@ public static class LaunchPlanBuilder
             env["VICTORY_WAVE32_HALVES"] = "0";
             env["VICTORY_MESH_POOL_MB"] = "8";
             env["VICTORY_MESH_INDIRECT_MB"] = "8";
+            // The shared mesh fallback spare is capped below the upstream
+            // 512 MiB default to leave more of a 6 GB adapter budget to textures.
+            env["VICTORY_MESH_SPARE_MB"] = "256";
             // Thousands of command-list pools were reserving 1 MiB even for
             // small draws; use 256 KiB starts and grow only as needed.
             env["VICTORY_MESH_CHUNK_FIRST_KB"] = "256";
@@ -148,8 +151,6 @@ public static class LaunchPlanBuilder
             env["VICTORY_ROOT_VIEW_LENIENT"] = "1";
             env["VICTORY_INDIRECT_REST"] = "0";
             env["VICTORY_SHOW_AFTER"] = "1";
-            env["VICTORY_WINDOW_MAX"] = "1280x720";
-            env["VICTORY_SWAPCHAIN_MAX"] = "1280x720";
             env["VICTORY_SPARE_LISTS"] = "256";
             env["VICTORY_ALLOCATOR_RENEW_EVERY"] = "64";
             env["VICTORY_THIN"] = "0";
@@ -177,8 +178,9 @@ public static class LaunchPlanBuilder
 
         if (basicMode)
         {
-            // Basic mode uses the RX 5600 XT 6 GB profile; Performance drops FSR input further.
-            env["VICTORY_AUDIO"] = "off";
+            // Basic mode uses the RX 5600 XT 6 GB profile. With FSR enabled
+            // the game can keep its Series S 1080p output while rendering at
+            // 960x540 (Performance) or 640x360 (Ultra Performance).
             if (ffxDir is not null)
             {
                 env["VICTORY_FIDELITYFX_DIR"] = ffxDir;
@@ -214,6 +216,20 @@ public static class LaunchPlanBuilder
                 env["VICTORY_CARD_ALL"] = "1";
             }
         }
+
+        bool pcUpscalerEnabled =
+            ffxDir is not null &&
+            env.TryGetValue("VICTORY_FSR", out string? fsrMode) &&
+            !string.IsNullOrWhiteSpace(fsrMode) &&
+            !string.Equals(fsrMode, "off", StringComparison.OrdinalIgnoreCase);
+
+        // ReVIctory's guarded 1.0.2.1 FSR profile uses the Series S output
+        // ceiling of 1920x1080. The built-in profile scales the scene before
+        // this output is presented; without a host upscaler keep the safer
+        // 1280x720 cap for this 6 GB RDNA 1 card.
+        string outputLimit = pcUpscalerEnabled ? "1920x1080" : "1280x720";
+        env["VICTORY_WINDOW_MAX"] = outputLimit;
+        env["VICTORY_SWAPCHAIN_MAX"] = outputLimit;
 
         string stamp = DateTime.Now.ToString("HHmmss");
         string tag = build.Id == BuildProfileId.Rx580Av ? "av" : "main";
