@@ -317,7 +317,7 @@ pub fn apply_retail_1021(
     scale: f32,
     mode: u32,
 ) -> Result<bool> {
-    if image.original_hash.to_hex() != RETAIL_1021 {
+    if image.original_hash.to_hex().as_str() != RETAIL_1021 {
         return Ok(false);
     }
     ensure!((1..=4).contains(&mode), "invalid FidelityFX quality mode {mode}");
@@ -565,6 +565,88 @@ mod tests {
             bytes,
             original_hash: blake3::hash(b"test-image"),
         }
+    }
+
+
+    fn retail_test_image() -> PreparedImage {
+        let mut segments: Vec<(u32, Vec<u8>)> = vec![
+            (RETAIL_SDR_MODE_RVA, RETAIL_STOCK_SDR_MODE.to_vec()),
+            (RETAIL_SDR_SCALE_RVA, (2.0f32 / 3.0).to_le_bytes().to_vec()),
+            (RETAIL_RENDERER_RVA, vec![0xb8, 6, 0, 0, 0, 0x0f, 0x45, 0xc1]),
+            (RETAIL_SCALE_SELECT_RVA, vec![0x0f, 0xb6, 0xc0, 0x41, 0x89, 0x86, 0x90, 0, 0, 0, 0x84, 0xc0, 0x75, 0x0a]),
+            (RETAIL_NATIVE_LOAD_RVA, vec![0xc5, 0xfa, 0x10, 0x05, 0x28, 0x78, 0x6d, 0x03, 0xeb, 0x08]),
+            (RETAIL_QUALITY_LOAD_RVA, vec![0xc5, 0xfa, 0x10, 0x05, 0xa2, 0xe2, 0x86, 0x03]),
+        ];
+        let mut bytes = Vec::new();
+        let mut sections = Vec::new();
+        for (index, (rva, data)) in segments.drain(..).enumerate() {
+            let offset = bytes.len() as u32;
+            let len = data.len() as u32;
+            bytes.extend_from_slice(&data);
+            sections.push(victory_pe::SectionInfo {
+                name: format!(".p{index}"),
+                rva,
+                virtual_size: len,
+                file_offset: offset,
+                file_size: len,
+                characteristics: EXECUTE | 0x4000_0000,
+            });
+        }
+        PreparedImage {
+            info: victory_pe::ImageInfo {
+                machine: 0x8664,
+                characteristics: 0,
+                timestamp: 0,
+                subsystem: 0,
+                dll_characteristics: 0,
+                image_base: 0x1_4000_0000,
+                size_of_image: 0x0620_0000,
+                entry_rva: 0,
+                stack_reserve: 0,
+                stack_commit: 0,
+                sections,
+                imports: Vec::new(),
+                delay_imports: Vec::new(),
+                exports: Vec::new(),
+                tls: None,
+                has_relocations: false,
+                has_exception_table: false,
+                has_load_config: false,
+                codeview: None,
+            },
+            bytes,
+            original_hash: blake3::Hash::from_hex(RETAIL_1021).unwrap(),
+        }
+    }
+
+    #[test]
+    fn retail_1021_fsr_patch_uses_exact_bytes_and_expected_scale() {
+        let mut image = retail_test_image();
+        assert!(apply_retail_1021(&mut image, 0.5, 3).unwrap());
+        assert_eq!(
+            read_rva::<8>(&image, RETAIL_RENDERER_RVA).unwrap(),
+            [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90]
+        );
+        let selector = read_rva::<14>(&image, RETAIL_SCALE_SELECT_RVA).unwrap();
+        assert_eq!(selector[0..5], [0xb8, 3, 0, 0, 0]);
+        let native = read_rva::<10>(&image, RETAIL_NATIVE_LOAD_RVA).unwrap();
+        assert_eq!(&native[4..8], &0.5f32.to_le_bytes());
+        let quality = read_rva::<8>(&image, RETAIL_QUALITY_LOAD_RVA).unwrap();
+        let displacement = i32::from_le_bytes(quality[4..8].try_into().unwrap());
+        assert_eq!(
+            RETAIL_QUALITY_LOAD_RVA as i32 + 8 + displacement,
+            (RETAIL_NATIVE_LOAD_RVA + 4) as i32
+        );
+    }
+
+    #[test]
+    fn retail_1021_fsr_patch_is_atomic_when_stock_bytes_differ() {
+        let mut image = retail_test_image();
+        let offset = image.info.rva_to_file_offset(RETAIL_SDR_SCALE_RVA).unwrap() as usize;
+        image.bytes[offset] ^= 0x01;
+        let before = image.bytes.clone();
+        assert!(apply_retail_1021(&mut image, 0.5, 3).is_err());
+        assert_eq!(image.bytes, before);
     }
 
     #[test]
