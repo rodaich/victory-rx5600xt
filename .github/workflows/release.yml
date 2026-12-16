@@ -2,7 +2,7 @@ name: Build and publish Old Wolf
 
 on:
   push:
-    branches: ["launcher-release", "fix/rx5600xt-agility-sdk-620"]
+    branches: ["launcher-release", "fix/rx5600xt-agility-sdk-620", "perf/rx5600xt-30fps-profile"]
     tags: ["v*"]
   workflow_dispatch:
     inputs:
@@ -32,9 +32,12 @@ jobs:
         shell: pwsh
         run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
 
-      - name: Build VIctory runtime
+      - name: Build VIctory runtime (Zen 2 / x86-64-v3 optimized)
         shell: pwsh
-        run: cargo +1.98.1 build --locked --profile diag -p victory --features diagnostics
+        run: |
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+          cargo +1.98.1 build --locked --release -p victory --features diagnostics
+          Remove-Item Env:RUSTFLAGS
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v5
@@ -54,7 +57,7 @@ jobs:
           $out = Join-Path $root 'staging'
           New-Item -ItemType Directory -Force "$out\victory\D3D12", "$out\rx5600xt", "$out\fidelityfx", "$out\tools" | Out-Null
 
-          $runtime = Join-Path $root 'target\diag\victory.exe'
+          $runtime = Join-Path $root 'target\release\victory.exe'
           if (-not (Test-Path $runtime)) { throw "Runtime executable missing: $runtime" }
           Copy-Item $runtime "$out\victory\victory.exe" -Force
 
@@ -87,9 +90,31 @@ jobs:
           Copy-Item $agilityNupkg $agilityZip -Force
           $agilityDir = Join-Path $env:RUNNER_TEMP 'd3d12-agility'
           Expand-Archive $agilityZip $agilityDir -Force
-          $core = Get-ChildItem $agilityDir -Filter D3D12Core.dll -Recurse | Select-Object -First 1
-          if ($core) { Copy-Item $core.FullName "$out\victory\D3D12\D3D12Core.dll" -Force }
-          else { throw 'D3D12Core.dll was not found in the official Microsoft NuGet package.' }
+          # NuGet contains several architectures. Never select the first recursive match:
+          # the ARM64 DLL can appear before x64 and will make D3D12CreateDevice fail
+          # with D3D12_ERROR_INVALID_REDIST (0x887E0003) on this win-x64 runtime.
+          $core = Join-Path $agilityDir 'build\native\bin\x64\D3D12Core.dll'
+          if (-not (Test-Path $core)) {
+            throw "The x64 Agility SDK runtime is missing from the official NuGet package: $core"
+          }
+
+          # Verify the PE machine before including it in the portable package.
+          $coreBytes = [System.IO.File]::ReadAllBytes($core)
+          if ($coreBytes.Length -lt 256 -or $coreBytes[0] -ne 0x4D -or $coreBytes[1] -ne 0x5A) {
+            throw 'The selected D3D12Core.dll is not a valid PE image.'
+          }
+          $peOffset = [BitConverter]::ToInt32($coreBytes, 0x3c)
+          if ($peOffset -lt 0 -or $peOffset + 6 -gt $coreBytes.Length -or
+              $coreBytes[$peOffset] -ne 0x50 -or $coreBytes[$peOffset + 1] -ne 0x45 -or
+              $coreBytes[$peOffset + 2] -ne 0 -or $coreBytes[$peOffset + 3] -ne 0) {
+            throw 'The selected D3D12Core.dll has an invalid PE header.'
+          }
+          $machine = [BitConverter]::ToUInt16($coreBytes, $peOffset + 4)
+          if ($machine -ne 0x8664) {
+            throw ('Wrong Agility SDK architecture: expected x64 (0x8664), got 0x{0:X4}.' -f $machine)
+          }
+          Copy-Item $core "$out\victory\D3D12\D3D12Core.dll" -Force
+          Write-Host 'Agility SDK runtime: x64 PE verified; D3D12SDKVersion=620.'
 
           # AMD FidelityFX SDK binaries are fetched from AMD's official source archive.
           $fsrZip = Join-Path $env:RUNNER_TEMP 'fidelityfx-sdk.zip'

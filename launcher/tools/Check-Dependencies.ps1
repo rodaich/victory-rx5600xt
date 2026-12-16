@@ -13,9 +13,26 @@ function Add-Check([string]$Name,[bool]$Ok,[string]$Detail,[string]$Url='') {
   $checks.Add([pscustomobject]@{Name=$Name;Status=if($Ok){'OK'}else{'MISSING / CHECK'};Detail=$Detail;Url=$Url})
 }
 
+
+function Get-PeMachine([string]$Path) {
+  if(-not (Test-Path -LiteralPath $Path -PathType Leaf)){ return $null }
+  try {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if($bytes.Length -lt 256 -or $bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A){ return $null }
+    $pe = [BitConverter]::ToInt32($bytes,0x3c)
+    if($pe -lt 0 -or $pe + 6 -gt $bytes.Length){ return $null }
+    if($bytes[$pe] -ne 0x50 -or $bytes[$pe+1] -ne 0x45 -or $bytes[$pe+2] -ne 0 -or $bytes[$pe+3] -ne 0){ return $null }
+    return [BitConverter]::ToUInt16($bytes,$pe+4)
+  } catch { return $null }
+}
+
 Add-Check 'Game executable' ([bool]($game -and (Test-Path $game))) $(if($game -and (Test-Path $game)){$game}else{'Choose the folder containing your own game files in OldWolf.exe first.'})
 Add-Check 'VIctory runtime' (Test-Path (Join-Path $root 'victory\victory.exe')) 'victory\victory.exe'
-Add-Check 'DirectX 12 Agility SDK' (Test-Path (Join-Path $root 'victory\D3D12\D3D12Core.dll')) 'victory\D3D12\D3D12Core.dll' 'https://devblogs.microsoft.com/directx/directx12agility/'
+$agilityCore = Join-Path $root 'victory\D3D12\D3D12Core.dll'
+$agilityMachine = Get-PeMachine $agilityCore
+$agilityOk = ($agilityMachine -eq 0x8664)
+$agilityDetail = if($agilityOk){'x64 PE verified: victory\D3D12\D3D12Core.dll'}elseif($agilityMachine -eq 0xAA64){'WRONG ARCHITECTURE: ARM64 D3D12Core.dll in an x64 package. Replace with build\native\bin\x64\D3D12Core.dll from Microsoft.Direct3D.D3D12 1.620.2.'}elseif($null -eq $agilityMachine){'Missing or invalid D3D12Core.dll. Reinstall the x64 Agility SDK file.'}else{('Wrong PE machine 0x{0:X4}; expected x64 (0x8664).' -f $agilityMachine)}
+Add-Check 'DirectX 12 Agility SDK (x64)' $agilityOk $agilityDetail 'https://devblogs.microsoft.com/directx/directx12agility/'
 Add-Check 'AMD FidelityFX upscaler (optional)' (Test-Path (Join-Path $root 'fidelityfx\amd_fidelityfx_upscaler_dx12.dll')) 'Required only when FSR upscaling is enabled.' 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases'
 Add-Check 'AMD FidelityFX frame generation (optional)' (Test-Path (Join-Path $root 'fidelityfx\amd_fidelityfx_framegeneration_dx12.dll')) 'Required only when frame generation is enabled.' 'https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases'
 Add-Check 'AMD Adrenalin driver' ([bool](Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object {$_.Name -match 'AMD|Radeon'})) 'AMD Radeon adapter detected. Install a current Adrenalin driver if Direct3D 12 fails.' 'https://www.amd.com/en/support/download/drivers.html'

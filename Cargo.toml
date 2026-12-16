@@ -58,6 +58,11 @@ opt-level = 2
 
 [profile.release]
 debug = "line-tables-only"
+# VODKA/ReVIctory both use whole-program optimisation for the CPU-heavy
+# translation/host preparation paths. Keep the target portable to the x86-64-v3
+# baseline selected by the RX 5600 XT release workflow.
+lto = "thin"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p victory --features diagnostics`),

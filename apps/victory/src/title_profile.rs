@@ -273,6 +273,142 @@ pub fn apply(
     }
 }
 
+
+/// Built-in FSR profile for the retail 1.0.2.1 image.
+///
+/// Ported from the archived ReVIctory 1.0.2.1 profile. The game image is
+/// patched only in memory, only for this exact BLAKE3 build hash, and only
+/// after every original byte sequence below matches. Unknown or updated
+/// executables are left untouched.
+///
+/// The Series S output is expected to be 1920x1080 when the caller enables
+/// the PC upscaler; at Performance this selects a 960x540 scene render.
+const RETAIL_1021: &str =
+    "b99f876b74d4a77f03af5f878223b27bd647b5c35a79d5decd9f716504239e93";
+const RETAIL_SDR_MODE_RVA: u32 = 0x0615_c100;
+const RETAIL_SDR_SCALE_RVA: u32 = 0x0615_d95c;
+const RETAIL_RENDERER_RVA: u32 = 0x007e_9421;
+const RETAIL_SCALE_SELECT_RVA: u32 = 0x028e_f69a;
+const RETAIL_NATIVE_LOAD_RVA: u32 = 0x028e_f6a8;
+const RETAIL_QUALITY_LOAD_RVA: u32 = 0x028e_f6b2;
+const RETAIL_STOCK_SDR_MODE: [u8; 16] =
+    [0, 15, 0, 0, 112, 8, 0, 0, 60, 0, 0, 0, 1, 0, 0, 0];
+
+fn read_rva<const N: usize>(image: &PreparedImage, rva: u32) -> Result<[u8; N]> {
+    let offset = image
+        .info
+        .rva_to_file_offset(rva)
+        .context("retail FSR profile field is missing")? as usize;
+    image
+        .bytes
+        .get(offset..offset + N)
+        .context("retail FSR profile field is incomplete")?
+        .try_into()
+        .context("retail FSR profile field has an invalid size")
+}
+
+/// Applies the known retail FSR renderer/scale patch.
+///
+/// Returns false for another executable build. A matching hash with
+/// unexpected stock bytes is an error; the caller must leave the title image
+/// unmodified rather than guessing at offsets.
+pub fn apply_retail_1021(
+    image: &mut PreparedImage,
+    scale: f32,
+    mode: u32,
+) -> Result<bool> {
+    if image.original_hash.to_hex().as_str() != RETAIL_1021 {
+        return Ok(false);
+    }
+    ensure!((1..=4).contains(&mode), "invalid FidelityFX quality mode {mode}");
+    ensure!(
+        read_rva::<16>(image, RETAIL_SDR_MODE_RVA)? == RETAIL_STOCK_SDR_MODE,
+        "unexpected retail 1.0.2.1 SDR mode bytes"
+    );
+    ensure!(
+        read_rva::<4>(image, RETAIL_SDR_SCALE_RVA)? == (2.0f32 / 3.0).to_le_bytes(),
+        "unexpected retail 1.0.2.1 stock FSR scene scale"
+    );
+    ensure!(
+        read_rva::<8>(image, RETAIL_RENDERER_RVA)?
+            == [0xb8, 6, 0, 0, 0, 0x0f, 0x45, 0xc1],
+        "unexpected retail 1.0.2.1 upscaler renderer selector"
+    );
+    ensure!(
+        read_rva::<14>(image, RETAIL_SCALE_SELECT_RVA)?
+            == [0x0f, 0xb6, 0xc0, 0x41, 0x89, 0x86, 0x90, 0, 0, 0, 0x84, 0xc0, 0x75, 0x0a],
+        "unexpected retail 1.0.2.1 FSR scale selector"
+    );
+
+    // Build every replacement before writing any of them. For the Quality
+    // preset the stock scene scale is already 2/3, so no literal relocation
+    // is needed. Other presets reuse the now-unreachable native load operand
+    // as a private scale literal and redirect the quality load to it.
+    let mut patches: Vec<(u32, Vec<u8>)> = Vec::new();
+    patches.push((
+        RETAIL_RENDERER_RVA,
+        [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90].to_vec(),
+    ));
+    patches.push((
+        RETAIL_SCALE_SELECT_RVA,
+        [
+            0xb8,
+            mode as u8,
+            0,
+            0,
+            0,
+            0x41,
+            0x89,
+            0x86,
+            0x90,
+            0,
+            0,
+            0,
+            0xeb,
+            0x0a,
+        ]
+        .to_vec(),
+    ));
+
+    if mode != 1 {
+        const NATIVE_STOCK: [u8; 10] =
+            [0xc5, 0xfa, 0x10, 0x05, 0x28, 0x78, 0x6d, 0x03, 0xeb, 0x08];
+        const QUALITY_STOCK: [u8; 8] =
+            [0xc5, 0xfa, 0x10, 0x05, 0xa2, 0xe2, 0x86, 0x03];
+        let mut native = read_rva::<10>(image, RETAIL_NATIVE_LOAD_RVA)?;
+        let mut quality = read_rva::<8>(image, RETAIL_QUALITY_LOAD_RVA)?;
+        ensure!(
+            native == NATIVE_STOCK && quality == QUALITY_STOCK,
+            "unexpected retail 1.0.2.1 FSR scale-load instructions"
+        );
+        let local_scale_rva = RETAIL_NATIVE_LOAD_RVA + 4;
+        native[4..8].copy_from_slice(&scale.to_le_bytes());
+        let displacement =
+            (local_scale_rva as i64) - (RETAIL_QUALITY_LOAD_RVA as i64 + 8);
+        ensure!(
+            i32::try_from(displacement).is_ok(),
+            "retail FSR scale literal is out of relative-address range"
+        );
+        quality[4..8].copy_from_slice(&(displacement as i32).to_le_bytes());
+        patches.push((RETAIL_NATIVE_LOAD_RVA, native.to_vec()));
+        patches.push((RETAIL_QUALITY_LOAD_RVA, quality.to_vec()));
+    }
+
+    for (rva, bytes) in patches {
+        let offset = image
+            .info
+            .rva_to_file_offset(rva)
+            .context("retail FSR patch destination is missing")? as usize;
+        let target = image
+            .bytes
+            .get_mut(offset..offset + bytes.len())
+            .context("retail FSR patch destination is incomplete")?;
+        target.copy_from_slice(&bytes);
+        println!("patch          {rva:#x}: retail FSR renderer/scale selected");
+    }
+    Ok(true)
+}
+
 fn find_once(
     bytes: &[u8],
     sections: &[(u32, usize, usize)],
@@ -429,6 +565,88 @@ mod tests {
             bytes,
             original_hash: blake3::hash(b"test-image"),
         }
+    }
+
+
+    fn retail_test_image() -> PreparedImage {
+        let mut segments: Vec<(u32, Vec<u8>)> = vec![
+            (RETAIL_SDR_MODE_RVA, RETAIL_STOCK_SDR_MODE.to_vec()),
+            (RETAIL_SDR_SCALE_RVA, (2.0f32 / 3.0).to_le_bytes().to_vec()),
+            (RETAIL_RENDERER_RVA, vec![0xb8, 6, 0, 0, 0, 0x0f, 0x45, 0xc1]),
+            (RETAIL_SCALE_SELECT_RVA, vec![0x0f, 0xb6, 0xc0, 0x41, 0x89, 0x86, 0x90, 0, 0, 0, 0x84, 0xc0, 0x75, 0x0a]),
+            (RETAIL_NATIVE_LOAD_RVA, vec![0xc5, 0xfa, 0x10, 0x05, 0x28, 0x78, 0x6d, 0x03, 0xeb, 0x08]),
+            (RETAIL_QUALITY_LOAD_RVA, vec![0xc5, 0xfa, 0x10, 0x05, 0xa2, 0xe2, 0x86, 0x03]),
+        ];
+        let mut bytes = Vec::new();
+        let mut sections = Vec::new();
+        for (index, (rva, data)) in segments.drain(..).enumerate() {
+            let offset = bytes.len() as u32;
+            let len = data.len() as u32;
+            bytes.extend_from_slice(&data);
+            sections.push(victory_pe::SectionInfo {
+                name: format!(".p{index}"),
+                rva,
+                virtual_size: len,
+                file_offset: offset,
+                file_size: len,
+                characteristics: EXECUTE | 0x4000_0000,
+            });
+        }
+        PreparedImage {
+            info: victory_pe::ImageInfo {
+                machine: 0x8664,
+                characteristics: 0,
+                timestamp: 0,
+                subsystem: 0,
+                dll_characteristics: 0,
+                image_base: 0x1_4000_0000,
+                size_of_image: 0x0620_0000,
+                entry_rva: 0,
+                stack_reserve: 0,
+                stack_commit: 0,
+                sections,
+                imports: Vec::new(),
+                delay_imports: Vec::new(),
+                exports: Vec::new(),
+                tls: None,
+                has_relocations: false,
+                has_exception_table: false,
+                has_load_config: false,
+                codeview: None,
+            },
+            bytes,
+            original_hash: blake3::Hash::from_hex(RETAIL_1021).unwrap(),
+        }
+    }
+
+    #[test]
+    fn retail_1021_fsr_patch_uses_exact_bytes_and_expected_scale() {
+        let mut image = retail_test_image();
+        assert!(apply_retail_1021(&mut image, 0.5, 3).unwrap());
+        assert_eq!(
+            read_rva::<8>(&image, RETAIL_RENDERER_RVA).unwrap(),
+            [0xb8, 7, 0, 0, 0, 0x90, 0x90, 0x90]
+        );
+        let selector = read_rva::<14>(&image, RETAIL_SCALE_SELECT_RVA).unwrap();
+        assert_eq!(selector[0..5], [0xb8, 3, 0, 0, 0]);
+        let native = read_rva::<10>(&image, RETAIL_NATIVE_LOAD_RVA).unwrap();
+        assert_eq!(&native[4..8], &0.5f32.to_le_bytes());
+        let quality = read_rva::<8>(&image, RETAIL_QUALITY_LOAD_RVA).unwrap();
+        let displacement = i32::from_le_bytes(quality[4..8].try_into().unwrap());
+        assert_eq!(
+            RETAIL_QUALITY_LOAD_RVA as i32 + 8 + displacement,
+            (RETAIL_NATIVE_LOAD_RVA + 4) as i32
+        );
+    }
+
+    #[test]
+    fn retail_1021_fsr_patch_is_atomic_when_stock_bytes_differ() {
+        let mut image = retail_test_image();
+        let offset = image.info.rva_to_file_offset(RETAIL_SDR_SCALE_RVA).unwrap() as usize;
+        image.bytes[offset] ^= 0x01;
+        let before = image.bytes.clone();
+        assert!(apply_retail_1021(&mut image, 0.5, 3).is_err());
+        assert_eq!(image.bytes, before);
     }
 
     #[test]
