@@ -6,6 +6,8 @@ This is a **30 FPS-oriented profile**, not a measured 30 FPS guarantee. No bench
 
 ## Runtime and display profile
 
+The Agility SDK bundled with Old Wolf must be the **x64** `D3D12Core.dll` from `Microsoft.Direct3D.D3D12` 1.620.2 (`build/native/bin/x64`). Do not copy an ARM64 DLL from the same NuGet package. If the log says `D3D12 SDK version configuration of the host exe is invalid (0x887E0003)`, run `Dependencies.cmd`; it now checks the PE architecture.
+
 - Console model: Series S.
 - If the bundled host FSR upscaler is available, output/window and presentation limits are 1920x1080. The built-in profile is restricted to the exact retail 1.0.2.1 BLAKE3 image hash and validates the original machine-code bytes before patching the prepared image in memory.
 - The default Basic / Balanced launcher choice selects FSR Performance: 1920x1080 output with a 960x540 scene render. Basic / Performance selects Ultra Performance: 1920x1080 output with a 640x360 scene render.
