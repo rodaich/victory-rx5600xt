@@ -105,6 +105,10 @@ cd launcher
 `package.ps1` also needs the Agility SDK (`D3D12Core.dll`) and the FidelityFX
 FSR DLLs; see its parameters.
 
+## RX 5600 XT 30 FPS-oriented profile
+
+The current RX 5600 XT / Ryzen 5 3500X target has a Series S profile, guarded retail 1.0.2.1 FSR support, conditional 1080p output when the host FSR provider is available, and tighter 6 GB VRAM safeguards. This is a tuning target, not a claim of a measured 30 FPS minimum; see [RX 5600 XT performance notes](docs/rx5600xt-performance.md) for the render-size mapping, cache procedure, and benchmark limits.
+
 ## Portable release and dependency tools
 
 The `.github/workflows/release.yml` workflow builds a Windows x64 portable ZIP and publishes it to GitHub Releases when a `v*` tag is pushed (or when run manually from Actions). The package includes the self-contained Old Wolf launcher, the VIctory runtime, Microsoft DirectX 12 Agility SDK and optional AMD FidelityFX files when available.
