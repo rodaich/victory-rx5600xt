@@ -103,6 +103,27 @@ fn select_fsr(
         );
         return Ok(());
     }
+    // Exact, in-memory retail 1.0.2.1 FSR profile from the archived
+    // ReVIctory AMD path. It is guarded by the original image hash and stock
+    // bytes; other game builds fall through to the user's external profile.
+    match crate::title_profile::apply_retail_1021(prepared, preset.scale(), preset.quality_mode()) {
+        Ok(true) => {
+            expect_preset(preset);
+            println!(
+                "fsr            {}: built-in retail 1.0.2.1 profile applied (scale={:.6}, render={:?} at the Series S 1920x1080 output)",
+                preset.name(),
+                preset.scale(),
+                preset.render_size([1920, 1080]),
+            );
+            return Ok(());
+        }
+        Ok(false) => {}
+        Err(why) => tracing::warn!(
+            error = %why,
+            "built-in retail FSR profile did not match; trying an external profile"
+        ),
+    }
+
     let profile_path = cfg
         .fsr_profile
         .clone()
