@@ -307,23 +307,6 @@ fn read_rva<const N: usize>(image: &PreparedImage, rva: u32) -> Result<[u8; N]> 
         .context("retail FSR profile field has an invalid size")
 }
 
-fn write_rva<const N: usize>(
-    image: &mut PreparedImage,
-    rva: u32,
-    bytes: [u8; N],
-) -> Result<()> {
-    let offset = image
-        .info
-        .rva_to_file_offset(rva)
-        .context("retail FSR patch destination is missing")? as usize;
-    image
-        .bytes
-        .get_mut(offset..offset + N)
-        .context("retail FSR patch destination is incomplete")?
-        .copy_from_slice(&bytes);
-    Ok(())
-}
-
 /// Applies the known retail FSR renderer/scale patch.
 ///
 /// Returns false for another executable build. A matching hash with
