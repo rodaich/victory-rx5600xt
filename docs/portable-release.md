@@ -20,7 +20,7 @@ Only the cache created by this exact Old Wolf runtime/profile is considered comp
 
 ## Third-party runtime files
 
-- Microsoft DirectX 12 Agility SDK: obtained from the official Microsoft NuGet package `Microsoft.Direct3D.D3D12` (1.621.0).
+- Microsoft DirectX 12 Agility SDK: obtained from the official Microsoft NuGet package `Microsoft.Direct3D.D3D12` 1.620.2. The package contains multiple architectures; this x64 release must use `build/native/bin/x64/D3D12Core.dll`, never the first recursive match. The CI validates the PE machine is AMD64 (0x8664) before packaging. An ARM64 copy produces `D3D12_ERROR_INVALID_REDIST` (0x887E0003) on the x64 runtime.
 - AMD FidelityFX: obtained from the official GPUOpen FidelityFX SDK v2.4.0 archive. The package retains AMD's license notice.
 - AMD Adrenalin: install/update from AMD's official support page. Driver installation is a user action.
 
